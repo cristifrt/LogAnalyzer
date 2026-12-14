@@ -3,6 +3,7 @@
 #include <string>
 #include <deque>
 #include <unordered_map>
+#include <cctype>
 
 using namespace std;
 
@@ -10,6 +11,7 @@ struct Entry
 {
     uint64_t ts;
     string ip;
+    bool isErr;
 };
 
 struct Stats
@@ -83,16 +85,17 @@ int main()
             continue;
         }
 
-        q.push_back({ts, ip});
-        counts[ip].total++;
+        bool event_type = isError(event);
 
-        if (isError(event))
-            counts[ip].erori++;
+        q.push_back({ts, ip, event_type});
+        counts[ip].total++;
+        counts[ip].erori += event_type;
 
         while (!q.empty() && q.front().ts + 60 < ts)
         {
             const string &old_ip = q.front().ip;
-            counts[ip].erori--;
+            if (q.front().isErr)
+                counts[old_ip].erori--;
             if (--counts[old_ip].total == 0)
             {
                 counts.erase(old_ip);
@@ -102,6 +105,7 @@ int main()
 
         cout << ts << '\t' << ip
              << "\tcount_total=" << counts[ip].total
+             << "\tcount_errors=" << counts[ip].erori
              << "\tactive_ips=" << counts.size()
              << "\twindow=" << q.size() << '\n';
     }
