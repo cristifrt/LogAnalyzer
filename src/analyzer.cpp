@@ -12,15 +12,31 @@ struct Entry
     string ip;
 };
 
+struct Stats
+{
+    uint64_t total = 0;
+    uint64_t erori = 0;
+};
+
+bool isError(string event)
+{
+    if (event == "ssh_fail" || event == "invalid_user")
+        return true;
+    return event.length() == 3 &&
+           (event[0] == '4' || event[0] == '5') &&
+           isdigit(static_cast<unsigned char>(event[1])) &&
+           isdigit(static_cast<unsigned char>(event[2]));
+}
+
 int main()
 {
     ios::sync_with_stdio(false);
     cin.tie(nullptr);
 
     string line;
-    size_t malformed = 0;
+    size_t invalid = 0;
     deque<Entry> q;
-    unordered_map<string, size_t> counts;
+    unordered_map<string, Stats> counts;
     while (getline(cin, line))
     {
         size_t t1 = line.find('\t');
@@ -28,25 +44,32 @@ int main()
         size_t t3 = (t2 == string::npos) ? string::npos : line.find('\t', t2 + 1);
         if (t3 == string::npos || line.find('\t', t3 + 1) != string::npos)
         {
-            malformed++;
+            invalid++;
             continue;
         }
 
         string ts_str = line.substr(0, t1);
         uint64_t ts = 0;
+
+        if (ts_str.empty() || !std::isdigit(static_cast<unsigned char>(ts_str[0])))
+        {
+            invalid++;
+            continue;
+        }
+
         try
         {
             size_t parsed = 0;
             ts = stoull(ts_str, &parsed);
-            if (ts_str.empty() || parsed != ts_str.size() || ts_str[0] == '-')
+            if (parsed != ts_str.size())
             {
-                malformed++;
+                invalid++;
                 continue;
             }
         }
         catch (const exception &)
         {
-            malformed++;
+            invalid++;
             continue;
         }
 
@@ -54,13 +77,23 @@ int main()
         string event = line.substr(t2 + 1, t3 - t2 - 1);
         string target = line.substr(t3 + 1);
 
+        if (ip.empty())
+        {
+            invalid++;
+            continue;
+        }
+
         q.push_back({ts, ip});
-        counts[ip]++;
+        counts[ip].total++;
+
+        if (isError(event))
+            counts[ip].erori++;
 
         while (!q.empty() && q.front().ts + 60 < ts)
         {
             const string &old_ip = q.front().ip;
-            if (--counts[old_ip] == 0)
+            counts[ip].erori--;
+            if (--counts[old_ip].total == 0)
             {
                 counts.erase(old_ip);
             }
@@ -68,12 +101,12 @@ int main()
         }
 
         cout << ts << '\t' << ip
-             << "\tcount=" << counts[ip]
+             << "\tcount_total=" << counts[ip].total
              << "\tactive_ips=" << counts.size()
              << "\twindow=" << q.size() << '\n';
     }
 
-    std::cerr << "malformed_lines=" << malformed << '\n';
+    std::cerr << "invalid_lines=" << invalid << '\n';
 
     return 0;
 }
