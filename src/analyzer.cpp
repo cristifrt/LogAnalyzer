@@ -13,6 +13,7 @@ struct Entry
     uint64_t ts;
     string ip;
     bool isErr;
+    string target;
 };
 
 struct Stats
@@ -103,7 +104,20 @@ bool sshParser(const string &input, Entry &event)
     size_t ip_start = from_pos + 6;
     size_t ip_end = input.find(' ', ip_start);
     event.ip = (ip_end == string::npos) ? input.substr(ip_start) : input.substr(ip_start, ip_end - ip_start);
-    return !event.ip.empty();
+    if (event.ip.empty())
+        return false;
+
+    size_t for_pos = input.find(" for ");
+    if (for_pos == string::npos)
+        return false;
+
+    size_t target_start = for_pos + 5;
+    if (input.compare(target_start, 13, "invalid user ") == 0)
+        target_start += 13;
+    size_t target_end = input.find(' ', target_start);
+    event.target = (target_end == string::npos) ? input.substr(target_start) : input.substr(target_start, target_end - target_start);
+
+    return !event.target.empty();
 }
 
 bool httpParser(const string &input, Entry &event)
@@ -115,7 +129,7 @@ bool httpParser(const string &input, Entry &event)
     event.ip = input.substr(0, sp);
 
     size_t lb = input.find('[');
-    size_t rb = lb == string::npos ? string::npos : input.find(']', lb + 1);
+    size_t rb = (lb == string::npos) ? string::npos : input.find(']', lb + 1);
     if (rb == string::npos)
         return false;
 
@@ -136,7 +150,15 @@ bool httpParser(const string &input, Entry &event)
     }
 
     event.isErr = isError(status);
-    return true;
+
+    string request = input.substr(q1 + 2, q2 - q1 - 2);
+    size_t sp1 = request.find(' ');
+    size_t sp2 = (sp1 == string::npos) ? string::npos : request.find(' ', sp1 + 1);
+    if (sp2 == string::npos)
+        return false;
+
+    event.target = request.substr(sp1 + 1, sp2 - sp1 - 1);
+    return !event.target.empty();
 }
 
 bool tsvParser(const string &input, Entry &event)
@@ -172,6 +194,11 @@ bool tsvParser(const string &input, Entry &event)
 
     string event_str = input.substr(t2 + 1, t3 - t2 - 1);
     event.isErr = isError(event_str);
+
+    string target = input.substr(t3 + 1);
+    if (target.empty())
+        return false;
+    event.target = target;
     return true;
 }
 
@@ -220,7 +247,7 @@ int main()
             q.pop_front();
         }
 
-        cout << event.ts << '\t' << event.ip
+        cout << event.ts << '\t' << event.ip << '\t' << event.target
              << "\tcount_total=" << counts[event.ip].total
              << "\tcount_errors=" << counts[event.ip].erori
              << "\tactive_ips=" << counts.size()

@@ -1,6 +1,6 @@
 #!/bin/bash
 
-for f in tests/*.tsv; do
+for f in tests/*; do
     echo "=== $f ==="
     $1 < "$f"
 done
