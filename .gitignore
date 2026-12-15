@@ -1,8 +1,7 @@
 # Binare și build-uri
-split_test
-analyzer
 build/
 *.o
+sync.sh
 
 # Configurare locală VS Code
 .vscode/

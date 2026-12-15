@@ -4,6 +4,7 @@
 #include <deque>
 #include <unordered_map>
 #include <cctype>
+#include <ctime>
 
 using namespace std;
 
@@ -30,6 +31,161 @@ bool isError(string event)
            isdigit(static_cast<unsigned char>(event[2]));
 }
 
+bool sshTimeParser(const string &raw_ts, uint64_t &out_ts)
+{
+    string full = to_string(2027) + " " + raw_ts;
+    tm tm{};
+    const char *end = strptime(full.c_str(), "%Y %b %d %H:%M:%S", &tm);
+    if (end == nullptr || *end != '\0')
+        return false;
+    time_t epoch = timegm(&tm);
+    if (epoch < 0)
+        return false;
+    out_ts = static_cast<uint64_t>(epoch);
+    return true;
+}
+
+bool httpTimeParser(const string &raw_ts, uint64_t &out_ts)
+{
+    if (raw_ts.size() != 26 || raw_ts[20] != ' ')
+        return false;
+
+    string dt_part = raw_ts.substr(0, 20);
+    string tz_part = raw_ts.substr(21, 5);
+
+    std::tm tm{};
+    const char *end = strptime(dt_part.c_str(), "%d/%b/%Y:%H:%M:%S", &tm);
+    if (end == nullptr || *end != '\0')
+        return false;
+
+    char sign = tz_part[0];
+    if ((sign != '+' && sign != '-') ||
+        !isdigit(static_cast<unsigned char>(tz_part[1])) ||
+        !isdigit(static_cast<unsigned char>(tz_part[2])) ||
+        !isdigit(static_cast<unsigned char>(tz_part[3])) ||
+        !isdigit(static_cast<unsigned char>(tz_part[4])))
+    {
+        return false;
+    }
+
+    int tz_hours = (tz_part[1] - '0') * 10 + (tz_part[2] - '0');
+    int tz_mins = (tz_part[3] - '0') * 10 + (tz_part[4] - '0');
+    if (tz_hours > 23 || tz_mins > 59)
+        return false;
+
+    int64_t offset_sec = (tz_hours * 3600 + tz_mins * 60) * (sign == '+' ? 1 : -1);
+    time_t local_as_utc = timegm(&tm);
+    int64_t utc_epoch = static_cast<int64_t>(local_as_utc) - offset_sec;
+    if (utc_epoch < 0)
+        return false;
+
+    out_ts = static_cast<uint64_t>(utc_epoch);
+    return true;
+}
+
+bool sshParser(const string &input, Entry &event)
+{
+    if (input.size() < 15 || input.find("sshd[") == string::npos)
+        return false;
+    if (!sshTimeParser(input.substr(0, 15), event.ts))
+        return false;
+    if (input.find("Failed password") != string::npos)
+        event.isErr = true;
+    else if (input.find("Accepted ") != string::npos)
+        event.isErr = false;
+    else
+        return false;
+
+    size_t from_pos = input.find(" from ");
+    if (from_pos == string::npos)
+        return false;
+
+    size_t ip_start = from_pos + 6;
+    size_t ip_end = input.find(' ', ip_start);
+    event.ip = (ip_end == string::npos) ? input.substr(ip_start) : input.substr(ip_start, ip_end - ip_start);
+    return !event.ip.empty();
+}
+
+bool httpParser(const string &input, Entry &event)
+{
+    size_t sp = input.find(' ');
+    if (sp == string::npos || sp == 0)
+        return false;
+
+    event.ip = input.substr(0, sp);
+
+    size_t lb = input.find('[');
+    size_t rb = lb == string::npos ? string::npos : input.find(']', lb + 1);
+    if (rb == string::npos)
+        return false;
+
+    if (!httpTimeParser(input.substr(lb + 1, rb - lb - 1), event.ts))
+        return false;
+
+    size_t q1 = input.find(" \"", rb);
+    size_t q2 = (q1 == string::npos) ? string::npos : input.find('"', q1 + 2);
+    if (q2 == string::npos || q2 + 4 >= input.size() || input[q2 + 1] != ' ')
+        return false;
+
+    string status = input.substr(q2 + 2, 3);
+    if (!isdigit(static_cast<unsigned char>(status[0])) ||
+        !isdigit(static_cast<unsigned char>(status[1])) ||
+        !isdigit(static_cast<unsigned char>(status[2])))
+    {
+        return false;
+    }
+
+    event.isErr = isError(status);
+    return true;
+}
+
+bool tsvParser(const string &input, Entry &event)
+{
+    size_t t1 = input.find('\t');
+    size_t t2 = (t1 == string::npos) ? string::npos : input.find('\t', t1 + 1);
+    size_t t3 = (t2 == string::npos) ? string::npos : input.find('\t', t2 + 1);
+    if (t3 == string::npos || input.find('\t', t3 + 1) != string::npos)
+        return false;
+
+    string ts_str = input.substr(0, t1);
+
+    if (ts_str.empty() || !std::isdigit(static_cast<unsigned char>(ts_str[0])))
+        return false;
+
+    try
+    {
+        size_t parsed = 0;
+        event.ts = stoull(ts_str, &parsed);
+        if (parsed != ts_str.size())
+            return false;
+    }
+    catch (const exception &)
+    {
+        return false;
+    }
+
+    event.ip = input.substr(t1 + 1, t2 - t1 - 1);
+    if (event.ip.empty())
+    {
+        return false;
+    }
+
+    string event_str = input.substr(t2 + 1, t3 - t2 - 1);
+    event.isErr = isError(event_str);
+    return true;
+}
+
+bool generalParser(const string &input, Entry &event)
+{
+    if (input.find('\t') != string::npos)
+        return tsvParser(input, event);
+    size_t sp = input.find(' ');
+    if (sp == 3 && string("Dec Jan Feb Mar May Apr Jun Jul Aug Sep Oct Nov").find(input.substr(0, 3)) != string::npos)
+        return sshParser(input, event);
+    else
+        return httpParser(input, event);
+}
+
 int main()
 {
     ios::sync_with_stdio(false);
@@ -41,57 +197,18 @@ int main()
     unordered_map<string, Stats> counts;
     while (getline(cin, line))
     {
-        size_t t1 = line.find('\t');
-        size_t t2 = (t1 == string::npos) ? string::npos : line.find('\t', t1 + 1);
-        size_t t3 = (t2 == string::npos) ? string::npos : line.find('\t', t2 + 1);
-        if (t3 == string::npos || line.find('\t', t3 + 1) != string::npos)
+        Entry event{};
+        if (!generalParser(line, event))
         {
             invalid++;
             continue;
         }
 
-        string ts_str = line.substr(0, t1);
-        uint64_t ts = 0;
+        q.push_back(event);
+        counts[event.ip].total++;
+        counts[event.ip].erori += event.isErr;
 
-        if (ts_str.empty() || !std::isdigit(static_cast<unsigned char>(ts_str[0])))
-        {
-            invalid++;
-            continue;
-        }
-
-        try
-        {
-            size_t parsed = 0;
-            ts = stoull(ts_str, &parsed);
-            if (parsed != ts_str.size())
-            {
-                invalid++;
-                continue;
-            }
-        }
-        catch (const exception &)
-        {
-            invalid++;
-            continue;
-        }
-
-        string ip = line.substr(t1 + 1, t2 - t1 - 1);
-        string event = line.substr(t2 + 1, t3 - t2 - 1);
-        string target = line.substr(t3 + 1);
-
-        if (ip.empty())
-        {
-            invalid++;
-            continue;
-        }
-
-        bool event_type = isError(event);
-
-        q.push_back({ts, ip, event_type});
-        counts[ip].total++;
-        counts[ip].erori += event_type;
-
-        while (!q.empty() && q.front().ts + 60 < ts)
+        while (!q.empty() && q.front().ts + 60 < event.ts)
         {
             const string &old_ip = q.front().ip;
             if (q.front().isErr)
@@ -103,9 +220,9 @@ int main()
             q.pop_front();
         }
 
-        cout << ts << '\t' << ip
-             << "\tcount_total=" << counts[ip].total
-             << "\tcount_errors=" << counts[ip].erori
+        cout << event.ts << '\t' << event.ip
+             << "\tcount_total=" << counts[event.ip].total
+             << "\tcount_errors=" << counts[event.ip].erori
              << "\tactive_ips=" << counts.size()
              << "\twindow=" << q.size() << '\n';
     }

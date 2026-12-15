@@ -1,0 +1,5 @@
+Dec 14 09:10:01 server sshd[412]: Failed password for admin from 10.0.0.5 port 54321 ssh2
+Dec 14 09:10:02 server sshd[415]: Failed password for invalid user test from 10.0.0.5 port 54322 ssh2
+Dec 14 09:10:03 server sshd[420]: Accepted password for cristifrt from 10.0.0.8 port 54330 ssh2
+10.0.0.5 - - [14/Dec/2027:09:10:04 +0200] "GET /login HTTP/1.1" 404 153 "-" "curl/8.5.0"
+10.0.0.8 - - [14/Dec/2027:09:10:05 +0200] "GET /health HTTP/1.1" 200 12 "-" "Mozilla/5.0"
