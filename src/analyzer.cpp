@@ -1,5 +1,6 @@
 #include <iostream>
 #include <cstdint>
+#include <cmath>
 #include <string>
 #include <deque>
 #include <unordered_map>
@@ -20,6 +21,8 @@ struct Stats
 {
     uint64_t total = 0;
     uint64_t erori = 0;
+    unordered_map<string, uint64_t> target_count;
+    double sum_c_log2_c = 0.0;
 };
 
 bool isError(string event)
@@ -213,6 +216,16 @@ bool generalParser(const string &input, Entry &event)
         return httpParser(input, event);
 }
 
+double c_log2_c(const uint64_t &c)
+{
+    return c == 0 ? 0.0 : c * log2(c);
+}
+
+double entropy(Stats counts)
+{
+    return max(0.0, log2(counts.total) - counts.sum_c_log2_c / counts.total);
+}
+
 int main()
 {
     ios::sync_with_stdio(false);
@@ -234,10 +247,23 @@ int main()
         q.push_back(event);
         counts[event.ip].total++;
         counts[event.ip].erori += event.isErr;
+        uint64_t &c = counts[event.ip].target_count[event.target];
+        counts[event.ip].sum_c_log2_c -= c_log2_c(c);
+        c += 1;
+        counts[event.ip].sum_c_log2_c += c_log2_c(c);
 
         while (!q.empty() && q.front().ts + 60 < event.ts)
         {
             const string &old_ip = q.front().ip;
+
+            uint64_t &old_c = counts[old_ip].target_count[q.front().target];
+            counts[old_ip].sum_c_log2_c -= c_log2_c(old_c);
+            old_c -= 1;
+            counts[old_ip].sum_c_log2_c += c_log2_c(old_c);
+
+            if (old_c == 0)
+                counts[old_ip].target_count.erase(q.front().target);
+
             if (q.front().isErr)
                 counts[old_ip].erori--;
             if (--counts[old_ip].total == 0)
@@ -250,6 +276,7 @@ int main()
         cout << event.ts << '\t' << event.ip << '\t' << event.target
              << "\tcount_total=" << counts[event.ip].total
              << "\tcount_errors=" << counts[event.ip].erori
+             << "\tentropy=" << entropy(counts[event.ip])
              << "\tactive_ips=" << counts.size()
              << "\twindow=" << q.size() << '\n';
     }
