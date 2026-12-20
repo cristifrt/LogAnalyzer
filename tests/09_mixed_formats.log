@@ -1,0 +1,9 @@
+10.0.0.5 - - [14/Dec/2027:09:10:04 +0200] "GET /login HTTP/1.1" 404 153 "-" "curl/8.5.0"
+garbage line between formats
+Dec 14 09:10:01 server sshd[412]: Failed password for admin from 10.0.0.5 port 54321 ssh2
+Dec 14 09:10:02 server sshd[415]: Failed password for invalid user test from 10.0.0.5 port 54322 ssh2
+1828775403	10.0.0.5	404	/wp-admin
+Dec 14 09:10:04 server sshd[420]: Accepted password for cristifrt from 10.0.0.8 port 54330 ssh2
+1828775405	10.0.0.8	200	/health
+bad	tsv
+10.0.0.8 - - [14/Dec/2027:09:10:06 +0000] "GET /robots.txt HTTP/1.1" 200 12 "-" "Mozilla/5.0"

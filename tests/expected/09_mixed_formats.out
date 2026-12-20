@@ -1,0 +1,24 @@
+--- LEADERBOARD ---
+0 = normal, 1 = uncertain, 2 = brute-force, 3 = scan
+1. 10.0.0.5	1	score=-1	total=1
+--- LEADERBOARD ---
+0 = normal, 1 = uncertain, 2 = brute-force, 3 = scan
+1. 10.0.0.5	1	score=-1	total=1
+--- LEADERBOARD ---
+0 = normal, 1 = uncertain, 2 = brute-force, 3 = scan
+1. 10.0.0.5	3	score=2	total=2
+--- LEADERBOARD ---
+0 = normal, 1 = uncertain, 2 = brute-force, 3 = scan
+1. 10.0.0.5	3	score=3	total=3
+--- LEADERBOARD ---
+0 = normal, 1 = uncertain, 2 = brute-force, 3 = scan
+1. 10.0.0.5	3	score=3	total=3
+2. 10.0.0.8	0	score=0	total=1
+--- LEADERBOARD ---
+0 = normal, 1 = uncertain, 2 = brute-force, 3 = scan
+1. 10.0.0.5	3	score=3	total=3
+2. 10.0.0.8	0	score=0	total=2
+--- LEADERBOARD ---
+0 = normal, 1 = uncertain, 2 = brute-force, 3 = scan
+1. 10.0.0.5	3	score=3	total=3
+2. 10.0.0.8	0	score=0	total=3
