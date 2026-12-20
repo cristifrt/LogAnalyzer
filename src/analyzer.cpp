@@ -1,4 +1,5 @@
 #include <iostream>
+#include <algorithm>
 #include <cstdint>
 #include <cmath>
 #include <string>
@@ -6,6 +7,7 @@
 #include <unordered_map>
 #include <cctype>
 #include <ctime>
+#include <vector>
 
 using namespace std;
 
@@ -20,12 +22,29 @@ struct Entry
 struct Stats
 {
     uint64_t total = 0;
-    uint64_t erori = 0;
+    uint64_t errors = 0;
     unordered_map<string, uint64_t> target_count;
     double sum_c_log2_c = 0.0;
+    double score = 0;
 };
 
-bool isError(string event)
+enum class activity_type
+{
+    normal,
+    uncertain,
+    bruteForce,
+    scan
+};
+
+struct RankRow
+{
+    string ip;
+    activity_type type;
+    double score;
+    uint64_t total;
+};
+
+bool isError(const string &event)
 {
     if (event == "ssh_fail" || event == "invalid_user")
         return true;
@@ -37,7 +56,7 @@ bool isError(string event)
 
 bool sshTimeParser(const string &raw_ts, uint64_t &out_ts)
 {
-    string full = to_string(2027) + " " + raw_ts;
+    string full = "2027 " + raw_ts;
     tm tm{};
     const char *end = strptime(full.c_str(), "%Y %b %d %H:%M:%S", &tm);
     if (end == nullptr || *end != '\0')
@@ -210,20 +229,73 @@ bool generalParser(const string &input, Entry &event)
     if (input.find('\t') != string::npos)
         return tsvParser(input, event);
     size_t sp = input.find(' ');
-    if (sp == 3 && string("Dec Jan Feb Mar May Apr Jun Jul Aug Sep Oct Nov").find(input.substr(0, 3)) != string::npos)
+    if (sp == 3 && input.find("sshd[") != string::npos)
         return sshParser(input, event);
     else
         return httpParser(input, event);
 }
 
-double c_log2_c(const uint64_t &c)
+double c_log2_c(const uint64_t c)
 {
     return c == 0 ? 0.0 : c * log2(c);
 }
 
-double entropy(Stats counts)
+double entropy(const Stats &counts)
 {
+    if (counts.total <= 1)
+        return 0.0;
     return max(0.0, log2(counts.total) - counts.sum_c_log2_c / counts.total);
+}
+
+double computeScore(const Stats &counts)
+{
+    if (counts.total == 0 || counts.errors == 0)
+        return 0.0;
+    double errors = static_cast<double>(counts.errors);
+    double total = static_cast<double>(counts.total);
+    double base = (errors * errors) / total;
+    double h_norm = (counts.total <= 1)
+                        ? 0.0
+                        : entropy(counts) / log2(total);
+    return base * (2 * h_norm - 1);
+}
+
+activity_type determineActivity(const Stats &counts)
+{
+    if (abs(counts.score) < 1)
+        return activity_type::normal;
+    if (abs(counts.score) < 2)
+        return activity_type::uncertain;
+    return counts.score < 0 ? activity_type::bruteForce : activity_type::scan;
+}
+
+void printRanking(const unordered_map<string, Stats> &counts, size_t top_n = 10)
+{
+    vector<RankRow> rows;
+
+    for (auto &[ip, st] : counts)
+    {
+        rows.push_back(RankRow{ip, determineActivity(st), st.score, st.total});
+    }
+
+    sort(rows.begin(), rows.end(), [](const RankRow &a, const RankRow &b)
+         {
+        if (a.score != b.score)
+            return a.score > b.score;
+        if (a.total != b.total)
+            return a.total > b.total;
+        return a.ip < b.ip; });
+
+    cout << "--- LEADERBOARD ---\n";
+    cout << "0 = normal, 1 = uncertain, 2 = brute-force, 3 = scan\n";
+    const size_t limit = min(top_n, rows.size());
+    for (size_t i = 0; i < limit; ++i)
+    {
+        cout << (i + 1) << ". " << rows[i].ip << '\t'
+             << static_cast<int>(rows[i].type)
+             << "\tscore=" << rows[i].score
+             << "\ttotal=" << rows[i].total << '\n';
+    }
 }
 
 int main()
@@ -233,6 +305,7 @@ int main()
 
     string line;
     size_t invalid = 0;
+    const uint64_t window_size = 60;
     deque<Entry> q;
     unordered_map<string, Stats> counts;
     while (getline(cin, line))
@@ -246,13 +319,15 @@ int main()
 
         q.push_back(event);
         counts[event.ip].total++;
-        counts[event.ip].erori += event.isErr;
+        counts[event.ip].errors += event.isErr;
         uint64_t &c = counts[event.ip].target_count[event.target];
         counts[event.ip].sum_c_log2_c -= c_log2_c(c);
         c += 1;
         counts[event.ip].sum_c_log2_c += c_log2_c(c);
 
-        while (!q.empty() && q.front().ts + 60 < event.ts)
+        counts[event.ip].score = computeScore(counts[event.ip]);
+
+        while (!q.empty() && event.ts > q.front().ts && event.ts - q.front().ts > window_size)
         {
             const string &old_ip = q.front().ip;
 
@@ -265,20 +340,20 @@ int main()
                 counts[old_ip].target_count.erase(q.front().target);
 
             if (q.front().isErr)
-                counts[old_ip].erori--;
+                counts[old_ip].errors--;
             if (--counts[old_ip].total == 0)
             {
                 counts.erase(old_ip);
             }
+            else
+            {
+                counts[old_ip].score = computeScore(counts[old_ip]);
+            }
             q.pop_front();
         }
 
-        cout << event.ts << '\t' << event.ip << '\t' << event.target
-             << "\tcount_total=" << counts[event.ip].total
-             << "\tcount_errors=" << counts[event.ip].erori
-             << "\tentropy=" << entropy(counts[event.ip])
-             << "\tactive_ips=" << counts.size()
-             << "\twindow=" << q.size() << '\n';
+        printRanking(counts);
+        cout.flush();
     }
 
     std::cerr << "invalid_lines=" << invalid << '\n';
