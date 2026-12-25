@@ -2,6 +2,7 @@
 build/
 *.o
 sync.sh
+AGENTS.md
 
 # Configurare locală VS Code
 .vscode/
